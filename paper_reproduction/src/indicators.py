@@ -1,7 +1,7 @@
 """统一 SP/GD/HV 评价、固定基准与历史结果重评，不执行任何搜索。
 
     HV 共同边界尚未建立：HV 暂报 NA；收集多算法、多种子前沿后运行 python src/indicators.py --refresh-hv。
-    四算法 seed=1 经验参考前沿及统一重评：python src/indicators.py --build-reference-fronts。
+    五算法 seed=1 经验参考前沿及统一重评：python src/indicators.py --build-reference-fronts。
     复用已保存的 seed=1 基准评价同实例全部种子：python src/indicators.py --evaluate-all-seeds。
 """
 
@@ -29,7 +29,7 @@ METRIC_CONFIG_DIR = "metric_config_sp_gd"
 METRIC_NAMES = ("SP", "GD", "HV")
 HV_REFERENCE_POINT = (1.1, 1.1)
 HV_PROTOCOL_VERSION = "hv-one-minus-z1-z2-minmax-v1"
-REFERENCE_METHODS = ("rlhha", "mopso", "moead", "nsga2")
+REFERENCE_METHODS = ("rlhha", "mopso", "moead", "nsga2", "qlmopso")
 REFERENCE_SEED = 1
 REFERENCE_GD_DISTANCE = "mean_euclidean_to_reference_front"
 CSV_DIAGNOSTIC_FIELDS = frozenset({"pareto_size", "metric_config_id", "metric_status", "status"})
@@ -854,7 +854,7 @@ def freeze_project_hv(project_root: str | Path, config_dir: str | Path | None = 
 
 
 def build_reference_config(instance_id: int, data: Any, front_paths: Sequence[Path]) -> dict[str, Any]:
-    """合并四种指定算法所有 seed=1 运行，去重并按 Z1 最大、Z2 最小筛选经验参考前沿。"""
+    """合并指定算法的 seed=1 运行，去重并按 Z1 最大、Z2 最小筛选经验参考前沿。"""
 
     config = default_config(instance_id, data)
     rows, sources, identities = [], set(), []
@@ -886,7 +886,7 @@ def build_reference_config(instance_id: int, data: Any, front_paths: Sequence[Pa
         calibration_files=files, calibration_sha256=hashes, calibration_run_ids=identities,
         calibration_methods=sorted(methods), calibration_seeds=[REFERENCE_SEED], calibration_points=len(points),
     )
-    # HV 仍只归一化 Z2；极值取上述四算法 seed=1 的全部输入点，避免全局筛选丢掉较差端点。
+    # HV 仍只归一化 Z2；取 seed=1 全部输入点的极值，避免全局筛选丢掉较差端点。
     low, high = min(z2 for _, z2 in points), max(z2 for _, z2 in points)
     degenerate = high == low
     if degenerate:
@@ -975,9 +975,10 @@ def refresh_reference_fronts(project_root: str | Path, config_dir: str | Path | 
                 if (config.get("gd_distance") != REFERENCE_GD_DISTANCE
                         or config.get("reference_front_seed") != REFERENCE_SEED
                         or set(config.get("calibration_methods", [])) not in (
-                            set(REFERENCE_METHODS), {"improve-rlhha", "mopso", "moead", "nsga2"})
+                            set(REFERENCE_METHODS), {"rlhha", "mopso", "moead", "nsga2"},
+                            {"improve-rlhha", "mopso", "moead", "nsga2"})
                         or config.get("calibration_seeds") != [REFERENCE_SEED]):
-                    raise ValueError("现有配置不是四算法 seed=1 参考前沿，不能作为全种子比较基准。")
+                    raise ValueError("现有配置不是受支持的 seed=1 参考前沿，不能作为全种子比较基准。")
             except (ValueError, KeyError, OSError) as error:
                 report["skipped_instances"].append({"instance_id": instance, "reason": str(error)})
                 continue
@@ -1082,7 +1083,7 @@ def refresh_reference_fronts(project_root: str | Path, config_dir: str | Path | 
 
 def evaluate_all_seeds(project_root: str | Path, config_dir: str | Path | None = None,
                        instance_id: int | None = None) -> dict[str, Any]:
-    """复用每个实例既有的四算法 seed=1 基准，评价同实例所有种子，不让待评解进入基准。"""
+    """复用每个实例既有的 seed=1 基准，评价同实例所有种子，不让待评解进入基准。"""
 
     return refresh_reference_fronts(project_root, config_dir, instance_id, rebuild_reference=False)
 
@@ -1094,9 +1095,9 @@ def main() -> int:
     parser.add_argument("--instance", type=int)
     parser.add_argument("--fronts", nargs="+", help="完整前沿 CSV 路径，可使用通配符")
     parser.add_argument("--build-reference-fronts", "--build-reference-front", dest="build_reference", action="store_true",
-                        help="合并四算法 seed=1 的非支配解建立参考前沿，备份并统一重评 SP/GD/HV；可配 --instance")
+                        help="合并五算法 seed=1 的非支配解建立参考前沿，备份并统一重评 SP/GD/HV；可配 --instance")
     parser.add_argument("--evaluate-all-seeds", "--reevaluate-all-seeds", dest="evaluate_seeds", action="store_true",
-                        help="复用各实例已保存的四算法 seed=1 基准，备份后评价同实例所有 seed，不重建参考前沿")
+                        help="复用各实例已保存的 seed=1 基准，备份后评价同实例所有 seed，不重建参考前沿")
     parser.add_argument("--refresh-hv", "--freeze-hv", dest="refresh_hv", action="store_true",
                         help="纳入全部现存前沿，更新各算例共同 Z2 边界，备份并只重评 HV；兼容旧 --freeze-hv")
     parser.add_argument("--metric-config-dir", type=Path, help="批量 HV 或参考前沿操作的配置目录；默认更新现有配置")
@@ -1118,7 +1119,7 @@ def main() -> int:
         operation = evaluate_all_seeds if args.evaluate_seeds else refresh_reference_fronts
         report = operation(Path(__file__).resolve().parents[1], args.metric_config_dir, args.instance)
         verb = "复用" if args.evaluate_seeds else "建立"
-        print(f"已{verb} {len(report['instances'])} 个算例的四算法 seed=1 参考前沿，重评 {report['updated_fronts']} 组 SP/GD/HV。")
+        print(f"已{verb} {len(report['instances'])} 个算例的 seed=1 参考前沿，重评 {report['updated_fronts']} 组 SP/GD/HV。")
         print(f"跳过算例 {len(report['skipped_instances'])} 个；无法读取的前沿 {len(report['rejected_fronts'])} 个。")
         if args.evaluate_seeds:
             print(f"经索引与原始运行证据恢复 {report['indexed_evidence_recoveries']} 次旧实验；参考前沿、尺度和 HV 边界不变。")

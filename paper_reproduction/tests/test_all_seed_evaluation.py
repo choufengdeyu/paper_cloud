@@ -41,7 +41,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
         log = root / f"results/logs/ins_{instance:02d}_{method.replace('-', '_')}_seed{seed}.log"
         return save_run(result, data, log, root / "results/solutions/unused.csv")
 
-    def four(self, root, instance=1, factor=1):
+    def seed_one(self, root, instance=1, factor=1):
         return [self.save(root, method, instance=instance, points=[(z1, factor*z2) for z1, z2 in POINTS[method]])
                 for method in REFERENCE_METHODS]
 
@@ -49,7 +49,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.prepare(root)
-            self.four(root)
+            self.seed_one(root)
             refresh_reference_fronts(root)
             path = root / "data" / METRIC_CONFIG_DIR / "ins_01.json"
             config = json.loads(path.read_text(encoding="utf-8"))
@@ -57,7 +57,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
             path.write_text(json.dumps(config), encoding="utf-8")
             before = path.read_bytes()
             report = evaluate_all_seeds(root)
-            self.assertEqual(report["updated_fronts"], 4)
+            self.assertEqual(report["updated_fronts"], len(REFERENCE_METHODS))
             self.assertEqual(report["skipped_instances"], [])
             self.assertEqual(path.read_bytes(), before)
 
@@ -73,11 +73,11 @@ class AllSeedEvaluationTests(unittest.TestCase):
         rows[result["solution_row"]-1].update(SP="NA", GD="NA", HV="NA")
         _write_csv(path, list(rows[0]), rows)
 
-    def test_all_four_methods_other_seeds_reuse_unchanged_reference(self):
+    def test_all_methods_other_seeds_reuse_unchanged_reference(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.prepare(root)
-            self.four(root)
+            self.seed_one(root)
             refresh_reference_fronts(root)
             protected = [root / f"data/{METRIC_CONFIG_DIR}/ins_01.json", root / "results/reference_pareto/ins_01.csv"]
             raw = {path: path.read_bytes() for path in protected}
@@ -87,7 +87,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
                 self.clear_metrics(result)
             with patch.object(indicators, "build_reference_config", side_effect=AssertionError("不应重建基准")):
                 report = evaluate_all_seeds(root)
-            self.assertEqual(report["updated_fronts"], 12)
+            self.assertEqual(report["updated_fronts"], 3 * len(REFERENCE_METHODS))
             self.assertEqual(report["invalidated_rows"], 0)
             self.assertEqual(report["operation"], "evaluate_all_seeds")
             self.assertTrue(all(path.read_bytes() == original for path, original in raw.items()))
@@ -102,7 +102,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.prepare(root)
-            original = self.four(root)
+            original = self.seed_one(root)
             refresh_reference_fronts(root)
             for result in original:
                 Path(result["pareto_path"]).unlink()
@@ -110,22 +110,22 @@ class AllSeedEvaluationTests(unittest.TestCase):
             for method in REFERENCE_METHODS:
                 self.save(root, method, seed=2)
             report = evaluate_all_seeds(root)
-            self.assertEqual(report["updated_fronts"], 4)
+            self.assertEqual(report["updated_fronts"], len(REFERENCE_METHODS))
             self.assertEqual(report["skipped_instances"], [])
 
-    def test_matching_logs_recover_all_four_algorithms_without_recreating_metadata(self):
+    def test_matching_logs_recover_all_algorithms_without_recreating_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.prepare(root)
-            self.four(root)
+            self.seed_one(root)
             refresh_reference_fronts(root)
             others = [self.save(root, method, seed=2) for method in REFERENCE_METHODS]
             for result in others:
                 self.clear_metrics(result)
                 self.drop_metadata(result)
             report = evaluate_all_seeds(root)
-            self.assertEqual(report["updated_fronts"], 8)
-            self.assertEqual(report["indexed_evidence_recoveries"], 4)
+            self.assertEqual(report["updated_fronts"], 2 * len(REFERENCE_METHODS))
+            self.assertEqual(report["indexed_evidence_recoveries"], len(REFERENCE_METHODS))
             for result in others:
                 self.assertFalse(pareto_metadata_path(Path(result["pareto_path"])).exists())
                 self.assertFalse(solution_metadata_path(Path(result["solution_path"]), result["run_id"]).exists())
@@ -135,12 +135,12 @@ class AllSeedEvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.prepare(root)
-            self.four(root)
+            self.seed_one(root)
             refresh_reference_fronts(root)
             result = self.save(root, seed=2)
             self.drop_metadata(result, front=False)
             report = evaluate_all_seeds(root)
-            self.assertEqual(report["updated_fronts"], 5)
+            self.assertEqual(report["updated_fronts"], len(REFERENCE_METHODS) + 1)
             self.assertEqual(report["indexed_evidence_recoveries"], 1)
 
     def test_invalid_log_id_signature_time_or_objective_cannot_be_used_to_guess_a_row(self):
@@ -150,7 +150,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 self.prepare(root)
-                self.four(root)
+                self.seed_one(root)
                 refresh_reference_fronts(root)
                 result = self.save(root, seed=2)
                 self.clear_metrics(result)
@@ -165,7 +165,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
                     _write_csv(path, list(rows[0]), rows)
                 before = Path(result["solution_path"]).read_bytes()
                 report = evaluate_all_seeds(root)
-                self.assertEqual(report["updated_fronts"], 4)
+                self.assertEqual(report["updated_fronts"], len(REFERENCE_METHODS))
                 self.assertEqual(len(report["rejected_fronts"]), 1)
                 self.assertEqual(Path(result["solution_path"]).read_bytes(), before)
 
@@ -173,7 +173,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.prepare(root)
-            self.four(root)
+            self.seed_one(root)
             refresh_reference_fronts(root)
             result = self.save(root, seed=2)
             self.drop_metadata(result, solution=False)
@@ -182,20 +182,20 @@ class AllSeedEvaluationTests(unittest.TestCase):
             rows[-1]["Z1"] = "0.123"
             _write_csv(path, list(rows[0]), rows)
             report = evaluate_all_seeds(root)
-            self.assertEqual(report["updated_fronts"], 4)
+            self.assertEqual(report["updated_fronts"], len(REFERENCE_METHODS))
             self.assertIn("原始数据行已改变", report["rejected_fronts"][0]["reason"])
 
     def test_instance_reference_frames_remain_separate(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.prepare(root, (1, 2))
-            self.four(root, 1)
-            self.four(root, 2, factor=10)
+            self.seed_one(root, 1)
+            self.seed_one(root, 2, factor=10)
             refresh_reference_fronts(root)
             first = self.save(root, seed=2, instance=1, points=[(0.99, 0.5)])
             second = self.save(root, seed=2, instance=2, points=[(0.99, 5)])
             report = evaluate_all_seeds(root)
-            self.assertEqual(report["updated_fronts"], 10)
+            self.assertEqual(report["updated_fronts"], 2 * len(REFERENCE_METHODS) + 2)
             one = float(read_table(Path(first["solution_path"]))[-1]["GD"])
             two = float(read_table(Path(second["solution_path"]))[-1]["GD"])
             # 两个 CSV 值分别截断后，十倍关系的误差上界为 (10+1) 个末位单位。
@@ -216,7 +216,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.prepare(root)
-            self.four(root)
+            self.seed_one(root)
             refresh_reference_fronts(root)
             self.save(root, seed=2)
             output = io.StringIO()
@@ -225,7 +225,7 @@ class AllSeedEvaluationTests(unittest.TestCase):
                     redirect_stdout(output):
                 self.assertEqual(indicators.main(), 0)
             self.assertIn("已复用 1 个", output.getvalue())
-            self.assertIn("重评 5 组", output.getvalue())
+            self.assertIn(f"重评 {len(REFERENCE_METHODS) + 1} 组", output.getvalue())
 
     def test_index_resolves_each_unique_solution_path_once_and_still_rejects_escape(self):
         with tempfile.TemporaryDirectory() as temporary:

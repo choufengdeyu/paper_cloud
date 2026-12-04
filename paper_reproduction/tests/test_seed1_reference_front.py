@@ -1,4 +1,4 @@
-"""四算法 seed=1 参考前沿、最近点 GD 及批量统一重评的回归测试。"""
+"""五算法 seed=1 参考前沿、最近点 GD 及批量统一重评的回归测试。"""
 
 from copy import deepcopy
 from contextlib import redirect_stdout
@@ -29,8 +29,9 @@ POINTS = {
     "mopso": [(0.85, 6), (0.7, 2)],
     "moead": [(0.9, 5), (0.6, 1)],
     "nsga2": [(0.95, 8), (0.5, 4)],
+    "qlmopso": [(0.925, 7), (0.9, 5)],
 }
-EXPECTED = [(0.95, 8), (0.9, 5), (0.8, 3), (0.7, 2), (0.6, 1)]
+EXPECTED = [(0.95, 8), (0.925, 7), (0.9, 5), (0.8, 3), (0.7, 2), (0.6, 1)]
 
 
 class SeedOneReferenceTests(unittest.TestCase):
@@ -53,7 +54,7 @@ class SeedOneReferenceTests(unittest.TestCase):
         return save_run(result, self.data, root / f"results/logs/{method}_{seed}_{gen}.log",
                         root / "results/solutions/unused.csv")
 
-    def four(self, root):
+    def seed_one(self, root):
         self.prepare(root)
         return [self.save(root, method) for method in REFERENCE_METHODS]
 
@@ -68,33 +69,33 @@ class SeedOneReferenceTests(unittest.TestCase):
     def test_reference_filters_dominated_duplicates_other_methods_and_other_seeds(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            results = self.four(root)
+            results = self.seed_one(root)
             results.append(self.save(root, seed=2, points=[(0.99, 0.5)]))
             results.append(self.save(root, method="improve-rlhha", points=[(0.999, 0.1)]))
             config = build_reference_config(1, self.data, [Path(item["pareto_path"]) for item in results])
             self.assertEqual(config["reference_front"], [list(point) for point in EXPECTED])
             self.assertEqual(config["calibration_methods"], sorted(REFERENCE_METHODS))
             self.assertEqual(config["calibration_seeds"], [1])
-            self.assertEqual(len(config["calibration_files"]), 4)
+            self.assertEqual(len(config["calibration_files"]), len(REFERENCE_METHODS))
             self.assertIsNone(config["ideal"])
-            self.assertAlmostEqual(config["scale"], 19 / 1.05)
+            self.assertAlmostEqual(config["scale"], 26 / 1.125)
             self.assertEqual(config["hv"]["lower"], [0, 1])
             self.assertEqual(config["hv"]["upper"], [1, 8])
 
     def test_multiple_seed1_runs_are_merged_without_selecting_latest(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            results = self.four(root)
+            results = self.seed_one(root)
             results.append(self.save(root, "rlhha", points=[(0.99, 10)], gen=7))
             config = build_reference_config(1, self.data, [Path(item["pareto_path"]) for item in results])
             self.assertIn([0.99, 10], config["reference_front"])
             self.assertIn([0.95, 8], config["reference_front"])
-            self.assertEqual(len(config["calibration_files"]), 5)
+            self.assertEqual(len(config["calibration_files"]), len(REFERENCE_METHODS) + 1)
 
     def test_hv_bounds_include_dominated_input_extremes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            results = self.four(root)
+            results = self.seed_one(root)
             results.append(self.save(root, "mopso", points=[(0.1, 50)], gen=3))
             config = build_reference_config(1, self.data, [Path(item["pareto_path"]) for item in results])
             self.assertNotIn([0.1, 50], config["reference_front"])
@@ -103,7 +104,7 @@ class SeedOneReferenceTests(unittest.TestCase):
     def test_reference_config_validation_and_zero_distance_to_itself(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            results = self.four(root)
+            results = self.seed_one(root)
             config = build_reference_config(1, self.data, [Path(item["pareto_path"]) for item in results])
             validate_config(config, 1, self.data)
             values = [SimpleNamespace(z1=z1, z2=z2, plan={"feasible": True}) for z1, z2 in EXPECTED]
@@ -127,14 +128,14 @@ class SeedOneReferenceTests(unittest.TestCase):
     def test_batch_backs_up_and_updates_all_seeds_without_changing_raw_values(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            results = self.four(root)
+            results = self.seed_one(root)
             results.append(self.save(root, seed=2, points=[(0.99, 0.5), (0.98, 0.4)]))
             before = {Path(item["solution_path"]): read_table(Path(item["solution_path"])) for item in results}
             fronts = {Path(item["pareto_path"]): Path(item["pareto_path"]).read_bytes() for item in results}
             indices = {path: path.read_bytes() for path in (root / "results").glob("*/index.csv")}
             report = refresh_reference_fronts(root)
-            self.assertEqual(report["updated_fronts"], 5)
-            self.assertEqual(report["instances"][0]["reference_points"], 5)
+            self.assertEqual(report["updated_fronts"], len(REFERENCE_METHODS) + 1)
+            self.assertEqual(report["instances"][0]["reference_points"], len(EXPECTED))
             self.assertEqual(report["unreconstructed_rows"], 0)
             for path, old_rows in before.items():
                 for old, new in zip(old_rows, read_table(path)):
@@ -168,7 +169,7 @@ class SeedOneReferenceTests(unittest.TestCase):
     def test_unrecoverable_history_gets_na_not_old_metric_values(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            self.four(root)
+            self.seed_one(root)
             unlinked = self.save(root, seed=3, points=[(0.9, 9), (0.8, 4)])
             pareto_metadata_path(Path(unlinked["pareto_path"])).unlink()
             report = refresh_reference_fronts(root)
@@ -181,7 +182,7 @@ class SeedOneReferenceTests(unittest.TestCase):
     def test_future_runs_use_saved_reference_not_their_own_front(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            self.four(root)
+            self.seed_one(root)
             refresh_reference_fronts(root)
             future = self.save(root, seed=7, points=[(0.99, 0.5), (0.98, 0.4)])
             self.assertGreater(future["metrics"]["GD"], 0)
@@ -192,13 +193,13 @@ class SeedOneReferenceTests(unittest.TestCase):
     def test_cli_handles_single_instance_and_rejects_conflicting_flags(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            self.four(root)
+            self.seed_one(root)
             output = io.StringIO()
             with patch.object(indicators, "__file__", str(root / "src/indicators.py")), \
                     patch.object(sys, "argv", ["indicators.py", "--build-reference-fronts", "--instance", "1"]), \
                     redirect_stdout(output):
                 self.assertEqual(indicators.main(), 0)
-            self.assertIn("重评 4 组", output.getvalue())
+            self.assertIn(f"重评 {len(REFERENCE_METHODS)} 组", output.getvalue())
             with patch.object(sys, "argv", ["indicators.py", "--build-reference-fronts", "--refresh-hv"]), \
                     self.assertRaises(SystemExit):
                 indicators.main()
